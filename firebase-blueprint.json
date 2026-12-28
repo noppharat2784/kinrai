@@ -1,0 +1,254 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated canteen user profile, virtual wallet balance, loyalty points, and redeemed coupons.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "name": { "type": "string", "description": "Display name." },
+        "email": { "type": "string", "description": "Verified email address." },
+        "role": { "type": "string", "enum": ["student", "personnel", "guest"], "description": "Campus user category." },
+        "studentId": { "type": "string", "description": "Optional university student or staff ID." },
+        "balance": { "type": "number", "description": "Virtual VU Wallet balance in THB." },
+        "points": { "type": "number", "description": "Loyalty reward points." },
+        "avatar": { "type": "string", "description": "Avatar image URL." },
+        "coupons": { "type": "array", "description": "Redeemed or claimed user coupons." },
+        "claimedPromoIds": { "type": "array", "description": "Promotion IDs claimed by this user." },
+        "dailyPointsClaimedDate": { "type": "string", "description": "Last YYYY-MM-DD date daily points were claimed." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["uid", "name", "email", "role", "balance", "points", "avatar", "createdAt", "updatedAt"]
+    },
+    "StallVendor": {
+      "title": "StallVendor",
+      "description": "Canteen stall ownership mapping linking stallId to its authorized Firebase Auth ownerUid.",
+      "type": "object",
+      "properties": {
+        "stallId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallName": { "type": "string", "maxLength": 150 },
+        "ownerUid": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["stallId", "stallName", "ownerUid", "updatedAt"]
+    },
+    "ReservationOffer": {
+      "title": "ReservationOffer",
+      "description": "Vendor-published reservation offer independent of physical kitchen inventory.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallName": { "type": "string", "maxLength": 150 },
+        "menuItemId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "menuName": { "type": "string", "maxLength": 200 },
+        "priceSatang": { "type": "integer", "description": "Unit price in integer satang." },
+        "serviceDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["draft", "published", "closed"] },
+        "spicyLevel": { "type": "string", "enum": ["non_spicy", "mild", "spicy", "unknown"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "stallId", "stallName", "menuItemId", "menuName", "priceSatang", "serviceDate", "status", "createdAt", "updatedAt"]
+    },
+    "PickupSlot": {
+      "title": "PickupSlot",
+      "description": "Pickup window slot with vendor-defined reservation quota and atomic bookedQty counter.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "offerId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "serviceDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "maxLength": 10 },
+        "startAt": { "type": "string", "format": "date-time" },
+        "endAt": { "type": "string", "format": "date-time" },
+        "quota": { "type": "integer", "description": "Vendor-defined max reservation portions." },
+        "bookedQty": { "type": "integer", "description": "Allocated reservation portions (<= quota)." },
+        "status": { "type": "string", "enum": ["open", "closed"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "offerId", "stallId", "serviceDate", "startAt", "endAt", "quota", "bookedQty", "status", "updatedAt"]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Confirmed student meal reservation with immutable menu/price snapshots and pay_at_pickup MVP settlement.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "offerId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "slotId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "menuNameSnapshot": { "type": "string", "maxLength": 200 },
+        "priceSatangSnapshot": { "type": "integer" },
+        "quantity": { "type": "integer" },
+        "totalSatang": { "type": "integer" },
+        "status": { "type": "string", "enum": ["confirmed", "ready", "collected", "cancelled", "no_show"] },
+        "paymentMode": { "type": "string", "enum": ["pay_at_pickup"] },
+        "clientRequestId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "stallId", "offerId", "slotId", "menuNameSnapshot", "priceSatangSnapshot", "quantity", "totalSatang", "status", "paymentMode", "clientRequestId", "createdAt", "updatedAt"]
+    },
+    "DemandInterest": {
+      "title": "DemandInterest",
+      "description": "Deduplicated Phase 2 waitlist interest keyed by userId_slotId, separate from confirmed reservations.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "userId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "stallId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "offerId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "slotId": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "withdrawn", "converted"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "stallId", "offerId", "slotId", "status", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Legacy canteen food stall menu item with real-time stock and availability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Menu item ID." },
+        "name": { "type": "string", "description": "Dish name." },
+        "price": { "type": "number", "description": "Price in THB." },
+        "description": { "type": "string", "description": "Dish description." },
+        "image": { "type": "string", "description": "Dish image URL." },
+        "category": { "type": "string", "description": "Dish category." },
+        "stallName": { "type": "string", "description": "Canteen stall name." },
+        "prepTime": { "type": "number", "description": "Preparation time in minutes." },
+        "rating": { "type": "number", "description": "Dish rating." },
+        "available": { "type": "boolean", "description": "Whether dish is currently available." },
+        "stock": { "type": "number", "description": "Current remaining stock count." },
+        "maxStock": { "type": "number", "description": "Full daily stock capacity." },
+        "customization": { "type": "array", "description": "Customization option groups." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["id", "name", "price", "description", "image", "category", "stallName", "prepTime", "rating", "available", "stock", "maxStock"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Legacy customer food order and kitchen queue status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Order ID." },
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "queueNumber": { "type": "string", "description": "Queue ticket number." },
+        "items": { "type": "array", "description": "Ordered cart items." },
+        "totalAmount": { "type": "number", "description": "Total order amount in THB." },
+        "status": { "type": "string", "enum": ["pending", "cooking", "ready", "completed", "cancelled"], "description": "Kitchen fulfillment status." },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending_payment", "paid", "failed"], "description": "Payment status." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "ISO creation timestamp." },
+        "paymentTime": { "type": "string", "format": "date-time", "description": "Payment timestamp." },
+        "note": { "type": "string", "description": "Order-level note." },
+        "stallName": { "type": "string", "description": "Primary stall name." },
+        "deliveryType": { "type": "string", "enum": ["pickup", "delivery"], "description": "Pickup or VU delivery." },
+        "deliveryLocation": { "type": "string", "description": "Campus delivery location." },
+        "deliveryFee": { "type": "number", "description": "Delivery fee in THB." },
+        "isSimulated": { "type": "boolean", "description": "True if created via vendor simulator." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["id", "userId", "queueNumber", "items", "totalAmount", "status", "paymentStatus", "createdAt", "stallName", "updatedAt"]
+    },
+    "VoteOption": {
+      "title": "VoteOption",
+      "description": "Tomorrow special dish candidate for student voting and pre-ordering.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Vote option ID." },
+        "name": { "type": "string", "description": "Special dish name." },
+        "stallName": { "type": "string", "description": "Proposing stall name." },
+        "price": { "type": "number", "description": "Special price in THB." },
+        "image": { "type": "string", "description": "Dish image URL." },
+        "votes": { "type": "number", "description": "Total student vote count." },
+        "preOrdersCount": { "type": "number", "description": "Total pre-order count." },
+        "isAiSuggested": { "type": "boolean", "description": "True if generated via AI specials creator." },
+        "reason": { "type": "string", "description": "Short rationale from vendor or AI." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": ["id", "name", "stallName", "price", "image", "votes", "preOrdersCount"]
+    },
+    "VoteRecord": {
+      "title": "VoteRecord",
+      "description": "Per-user vote receipt preventing duplicate votes without storing PII in VoteOption.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Voter Firebase Auth UID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "createdAt"]
+    },
+    "Promotion": {
+      "title": "Promotion",
+      "description": "Vendor flash deal, discount, or coupon campaign.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Promotion ID." },
+        "title": { "type": "string", "description": "Promotion headline." },
+        "description": { "type": "string", "description": "Promotion details." },
+        "stallName": { "type": "string", "description": "Offering stall name." },
+        "type": { "type": "string", "enum": ["discount", "special_menu", "limited_offer", "coupon"], "description": "Campaign type." },
+        "value": { "type": "number", "description": "Discount value in THB." },
+        "originalPrice": { "type": "number", "description": "Original price in THB." },
+        "promoPrice": { "type": "number", "description": "Promotional price in THB." },
+        "menuItemId": { "type": "string", "description": "Optional linked menu item ID." },
+        "imageUrl": { "type": "string", "description": "Banner image URL." },
+        "code": { "type": "string", "description": "Coupon code." },
+        "tag": { "type": "string", "description": "Badge label." },
+        "expiryTime": { "type": "string", "format": "date-time", "description": "ISO expiration timestamp." }
+      },
+      "required": ["id", "title", "description", "stallName", "type", "imageUrl"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles, wallet balances, loyalty points, and coupons."
+    },
+    "stalls/{stallId}": {
+      "schema": { "$ref": "#/entities/StallVendor" },
+      "description": "Canteen stall ownership mapping for vendor RBAC enforcement."
+    },
+    "reservationOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/ReservationOffer" },
+      "description": "Vendor-published reservation offers (independent of legacy MenuItem.stock)."
+    },
+    "pickupSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/PickupSlot" },
+      "description": "Pickup time slots with vendor-defined quota and atomic bookedQty counter."
+    },
+    "reservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Authoritative student reservations with immutable menu/price snapshots and pay_at_pickup settlement."
+    },
+    "demandInterests/{interestId}": {
+      "schema": { "$ref": "#/entities/DemandInterest" },
+      "description": "Deduplicated Phase 2 waitlist interest keyed by userId_slotId."
+    },
+    "menuItems/{menuItemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Legacy canteen menu items with stock counts."
+    },
+    "orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Legacy student orders and kitchen queue."
+    },
+    "votingOptions/{optionId}": {
+      "schema": { "$ref": "#/entities/VoteOption" },
+      "description": "Tomorrow special dishes open for campus voting and pre-orders."
+    },
+    "votingOptions/{optionId}/votes/{voteUid}": {
+      "schema": { "$ref": "#/entities/VoteRecord" },
+      "description": "Individual voter record keyed by Firebase UID."
+    },
+    "promotions/{promoId}": {
+      "schema": { "$ref": "#/entities/Promotion" },
+      "description": "Active vendor promotions and coupon campaigns."
+    }
+  }
+}

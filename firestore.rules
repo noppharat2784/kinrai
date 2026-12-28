@@ -1,0 +1,627 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isTokenAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'kirati_san@vu.ac.th';
+    }
+
+    function isAdmin() {
+      return isTokenAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isStallOwner(stallId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/stalls/$(stallId)) &&
+        get(/databases/$(database)/documents/stalls/$(stallId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidServiceDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    // =========================================================================
+    // Schema Validators (Legacy + V6 Reservation-first)
+    // =========================================================================
+
+    function isValidStall(data) {
+      return data.keys().hasAll(['stallId', 'stallName', 'ownerUid', 'updatedAt']) &&
+        data.keys().hasOnly(['stallId', 'stallName', 'ownerUid', 'updatedAt']) &&
+        isValidId(data.stallId) &&
+        isValidString(data.stallName, 1, 150) &&
+        isValidId(data.ownerUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReservationOffer(data) {
+      return data.keys().hasAll(['id', 'stallId', 'stallName', 'menuItemId', 'menuName', 'priceSatang', 'serviceDate', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'stallId', 'stallName', 'menuItemId', 'menuName', 'priceSatang', 'serviceDate', 'status', 'spicyLevel', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.stallId) &&
+        isValidString(data.stallName, 1, 150) &&
+        isValidId(data.menuItemId) &&
+        isValidString(data.menuName, 1, 200) &&
+        data.priceSatang is int && data.priceSatang >= 0 && data.priceSatang <= 1000000 &&
+        isValidServiceDate(data.serviceDate) &&
+        data.status in ['draft', 'published', 'closed'] &&
+        (!('spicyLevel' in data) || data.spicyLevel in ['non_spicy', 'mild', 'spicy', 'unknown']) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPickupSlot(data) {
+      return data.keys().hasAll(['id', 'offerId', 'stallId', 'serviceDate', 'startAt', 'endAt', 'quota', 'bookedQty', 'status', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'offerId', 'stallId', 'serviceDate', 'startAt', 'endAt', 'quota', 'bookedQty', 'status', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.offerId) &&
+        isValidId(data.stallId) &&
+        isValidServiceDate(data.serviceDate) &&
+        data.startAt is timestamp &&
+        data.endAt is timestamp &&
+        data.endAt > data.startAt &&
+        data.quota is int && data.quota >= 0 && data.quota <= 2000 &&
+        data.bookedQty is int && data.bookedQty >= 0 && data.bookedQty <= data.quota &&
+        data.status in ['open', 'closed'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReservation(data) {
+      return data.keys().hasAll(['id', 'userId', 'stallId', 'offerId', 'slotId', 'menuNameSnapshot', 'priceSatangSnapshot', 'quantity', 'totalSatang', 'status', 'paymentMode', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'stallId', 'offerId', 'slotId', 'menuNameSnapshot', 'priceSatangSnapshot', 'quantity', 'totalSatang', 'status', 'paymentMode', 'clientRequestId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.stallId) &&
+        isValidId(data.offerId) &&
+        isValidId(data.slotId) &&
+        isValidString(data.menuNameSnapshot, 1, 200) &&
+        data.priceSatangSnapshot is int && data.priceSatangSnapshot >= 0 && data.priceSatangSnapshot <= 1000000 &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 20 &&
+        data.totalSatang is int && data.totalSatang == data.priceSatangSnapshot * data.quantity &&
+        data.status in ['confirmed', 'ready', 'collected', 'cancelled', 'no_show'] &&
+        data.paymentMode == 'pay_at_pickup' &&
+        isValidId(data.clientRequestId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDemandInterest(data) {
+      return data.keys().hasAll(['id', 'userId', 'stallId', 'offerId', 'slotId', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'stallId', 'offerId', 'slotId', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.userId) &&
+        isValidId(data.stallId) &&
+        isValidId(data.offerId) &&
+        isValidId(data.slotId) &&
+        data.status in ['active', 'withdrawn', 'converted'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'balance', 'points', 'avatar', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'studentId', 'balance', 'points', 'avatar', 'coupons', 'claimedPromoIds', 'dailyPointsClaimedDate', 'createdAt', 'updatedAt']) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.email, 3, 200) &&
+        data.role in ['student', 'personnel', 'guest'] &&
+        isValidOptionalString(data, 'studentId', 64) &&
+        data.balance is number && data.balance >= 0 && data.balance <= 50000 &&
+        data.points is int && data.points >= 0 && data.points <= 100000 &&
+        isValidString(data.avatar, 1, 1000) &&
+        (!('coupons' in data) || (data.coupons is list && data.coupons.size() <= 50)) &&
+        (!('claimedPromoIds' in data) || (data.claimedPromoIds is list && data.claimedPromoIds.size() <= 100)) &&
+        isValidOptionalString(data, 'dailyPointsClaimedDate', 32) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['id', 'name', 'price', 'description', 'image', 'category', 'stallName', 'prepTime', 'rating', 'available', 'stock', 'maxStock']) &&
+        data.keys().hasOnly(['id', 'name', 'price', 'description', 'image', 'category', 'stallName', 'prepTime', 'rating', 'available', 'stock', 'maxStock', 'customization', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 1, 200) &&
+        data.price is number && data.price >= 0 && data.price <= 10000 &&
+        isValidString(data.description, 1, 1000) &&
+        isValidString(data.image, 1, 1000) &&
+        isValidString(data.category, 1, 100) &&
+        isValidString(data.stallName, 1, 150) &&
+        data.prepTime is number && data.prepTime >= 0 && data.prepTime <= 180 &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.available is bool &&
+        data.stock is int && data.stock >= 0 && data.stock <= 1000 &&
+        data.maxStock is int && data.maxStock >= 1 && data.maxStock <= 1000 &&
+        (!('customization' in data) || (data.customization is list && data.customization.size() <= 15)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'userId', 'queueNumber', 'items', 'totalAmount', 'status', 'paymentStatus', 'createdAt', 'stallName', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'userId', 'queueNumber', 'items', 'totalAmount', 'status', 'paymentStatus', 'createdAt', 'paymentTime', 'estimatedCompletionTime', 'note', 'stallName', 'deliveryType', 'deliveryLocation', 'deliveryFee', 'isSimulated', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.userId, 1, 128) &&
+        isValidString(data.queueNumber, 1, 32) &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 30 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 50000 &&
+        data.status in ['pending', 'cooking', 'ready', 'completed', 'cancelled'] &&
+        data.paymentStatus in ['unpaid', 'pending_payment', 'paid', 'failed'] &&
+        isValidString(data.createdAt, 1, 64) &&
+        isValidOptionalString(data, 'paymentTime', 64) &&
+        isValidOptionalString(data, 'estimatedCompletionTime', 64) &&
+        isValidOptionalString(data, 'note', 500) &&
+        isValidString(data.stallName, 1, 150) &&
+        (!('deliveryType' in data) || data.deliveryType in ['pickup', 'delivery']) &&
+        isValidOptionalString(data, 'deliveryLocation', 300) &&
+        (!('deliveryFee' in data) || (data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 500)) &&
+        (!('isSimulated' in data) || data.isSimulated is bool) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVoteOption(data) {
+      return data.keys().hasAll(['id', 'name', 'stallName', 'price', 'image', 'votes', 'preOrdersCount']) &&
+        data.keys().hasOnly(['id', 'name', 'stallName', 'price', 'image', 'votes', 'preOrdersCount', 'votedUsers', 'isAiSuggested', 'reason', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 1, 200) &&
+        isValidString(data.stallName, 1, 150) &&
+        data.price is number && data.price >= 0 && data.price <= 5000 &&
+        isValidString(data.image, 1, 1000) &&
+        data.votes is int && data.votes >= 0 && data.votes <= 1000000 &&
+        data.preOrdersCount is int && data.preOrdersCount >= 0 && data.preOrdersCount <= 1000000 &&
+        (!('votedUsers' in data) || (data.votedUsers is list && data.votedUsers.size() == 0)) &&
+        (!('isAiSuggested' in data) || data.isAiSuggested is bool) &&
+        isValidOptionalString(data, 'reason', 500) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidPromotion(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'stallName', 'type', 'imageUrl']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'stallName', 'type', 'value', 'originalPrice', 'promoPrice', 'menuItemId', 'imageUrl', 'code', 'tag', 'claimedBy', 'expiryTime', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.description, 1, 1000) &&
+        isValidString(data.stallName, 1, 150) &&
+        data.type in ['discount', 'special_menu', 'limited_offer', 'coupon'] &&
+        (!('value' in data) || (data.value is number && data.value >= 0 && data.value <= 5000)) &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= 0 && data.originalPrice <= 5000)) &&
+        (!('promoPrice' in data) || (data.promoPrice is number && data.promoPrice >= 0 && data.promoPrice <= 5000)) &&
+        isValidOptionalString(data, 'menuItemId', 128) &&
+        isValidString(data.imageUrl, 1, 1000) &&
+        isValidOptionalString(data, 'code', 64) &&
+        isValidOptionalString(data, 'tag', 64) &&
+        (!('claimedBy' in data) || (data.claimedBy is list && data.claimedBy.size() == 0)) &&
+        isValidOptionalString(data, 'expiryTime', 64) &&
+        (!('createdAt' in data) || data.createdAt is timestamp) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    // =========================================================================
+    // V6 Reservation-first Collection Rules
+    // =========================================================================
+
+    match /stalls/{stallId} {
+      allow get: if isSignedIn() && isValidId(stallId);
+      allow list: if isSignedIn();
+      allow create, update: if isAdmin() &&
+        isValidId(stallId) &&
+        isValidStall(request.resource.data) &&
+        request.resource.data.stallId == stallId &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    match /reservationOffers/{offerId} {
+      allow get: if isValidId(offerId) && (
+        (isSignedIn() && resource.data.status == 'published') ||
+        isStallOwner(resource.data.stallId) ||
+        isAdmin()
+      );
+      allow list: if isTokenAdmin() ||
+        (isSignedIn() && resource.data.status == 'published') ||
+        (isVerifiedUser() && isStallOwner(resource.data.stallId));
+
+      allow create: if isVerifiedUser() &&
+        isValidId(offerId) &&
+        isValidReservationOffer(request.resource.data) &&
+        request.resource.data.id == offerId &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        (isAdmin() || isStallOwner(request.resource.data.stallId));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(offerId) &&
+        isValidReservationOffer(request.resource.data) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.stallId == resource.data.stallId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        (isAdmin() || isStallOwner(resource.data.stallId)) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'menuName', 'priceSatang', 'serviceDate', 'status', 'spicyLevel', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin();
+    }
+
+    match /pickupSlots/{slotId} {
+      allow get: if isValidId(slotId) && (
+        isSignedIn() ||
+        isStallOwner(resource.data.stallId) ||
+        isAdmin()
+      );
+      allow list: if isSignedIn();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        isValidPickupSlot(request.resource.data) &&
+        request.resource.data.id == slotId &&
+        request.resource.data.bookedQty == 0 &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)) &&
+        get(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)).data.stallId == request.resource.data.stallId &&
+        (isAdmin() || isStallOwner(request.resource.data.stallId));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(slotId) &&
+        isValidPickupSlot(request.resource.data) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.offerId == resource.data.offerId &&
+        request.resource.data.stallId == resource.data.stallId &&
+        request.resource.data.updatedAt == request.time && (
+          // Vendor or Admin edits quota (>= existing bookedQty) or closes/opens slot without touching bookedQty
+          (
+            (isAdmin() || isStallOwner(resource.data.stallId)) &&
+            request.resource.data.bookedQty == resource.data.bookedQty &&
+            request.resource.data.quota >= resource.data.bookedQty &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quota', 'status', 'startAt', 'endAt', 'updatedAt'])
+          ) ||
+          // Student atomically increments bookedQty when booking open slot
+          (
+            resource.data.status == 'open' &&
+            request.resource.data.bookedQty > resource.data.bookedQty &&
+            request.resource.data.bookedQty <= resource.data.quota &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bookedQty', 'updatedAt'])
+          ) ||
+          // Student atomically releases bookedQty on cancellation
+          (
+            request.resource.data.bookedQty < resource.data.bookedQty &&
+            request.resource.data.bookedQty >= 0 &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bookedQty', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /reservations/{reservationId} {
+      allow get: if isValidId(reservationId) && (
+        isAdmin() ||
+        isOwner(resource.data.userId) ||
+        isStallOwner(resource.data.stallId)
+      );
+      allow list: if isTokenAdmin() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isVerifiedUser() && isStallOwner(resource.data.stallId));
+
+      allow create: if isVerifiedUser() &&
+        isValidId(reservationId) &&
+        isValidReservation(request.resource.data) &&
+        request.resource.data.id == reservationId &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'confirmed' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)) &&
+        exists(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId)) &&
+        get(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)).data.status == 'published' &&
+        get(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)).data.stallId == request.resource.data.stallId &&
+        request.resource.data.priceSatangSnapshot == get(/databases/$(database)/documents/reservationOffers/$(request.resource.data.offerId)).data.priceSatang &&
+        get(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId)).data.offerId == request.resource.data.offerId &&
+        get(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId)).data.status == 'open' &&
+        getAfter(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId)).data.bookedQty ==
+          get(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId)).data.bookedQty + request.resource.data.quantity;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(reservationId) &&
+        isValidReservation(request.resource.data) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.stallId == resource.data.stallId &&
+        request.resource.data.offerId == resource.data.offerId &&
+        request.resource.data.slotId == resource.data.slotId &&
+        request.resource.data.priceSatangSnapshot == resource.data.priceSatangSnapshot &&
+        request.resource.data.quantity == resource.data.quantity &&
+        request.resource.data.totalSatang == resource.data.totalSatang &&
+        request.resource.data.clientRequestId == resource.data.clientRequestId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        resource.data.status in ['confirmed', 'ready'] && (
+          // Student cancels own confirmed reservation and atomically releases slot bookedQty
+          (
+            isOwner(resource.data.userId) &&
+            resource.data.status == 'confirmed' &&
+            request.resource.data.status == 'cancelled' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            getAfter(/databases/$(database)/documents/pickupSlots/$(resource.data.slotId)).data.bookedQty ==
+              get(/databases/$(database)/documents/pickupSlots/$(resource.data.slotId)).data.bookedQty - resource.data.quantity
+          ) ||
+          // Owning vendor or Admin advances fulfillment status
+          (
+            (isAdmin() || isStallOwner(resource.data.stallId)) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              (resource.data.status == 'confirmed' && request.resource.data.status in ['ready', 'no_show']) ||
+              (resource.data.status == 'ready' && request.resource.data.status in ['collected', 'no_show'])
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /demandInterests/{interestId} {
+      allow get: if isValidId(interestId) && (
+        isAdmin() ||
+        isOwner(resource.data.userId) ||
+        isStallOwner(resource.data.stallId)
+      );
+      allow list: if isTokenAdmin() ||
+        (isSignedIn() && resource.data.userId == request.auth.uid) ||
+        (isVerifiedUser() && isStallOwner(resource.data.stallId));
+
+      allow create: if isVerifiedUser() &&
+        isValidId(interestId) &&
+        isValidDemandInterest(request.resource.data) &&
+        request.resource.data.id == interestId &&
+        request.resource.data.userId == request.auth.uid &&
+        interestId == (request.auth.uid + '__' + request.resource.data.slotId) &&
+        request.resource.data.status == 'active' &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        exists(/databases/$(database)/documents/pickupSlots/$(request.resource.data.slotId));
+
+      allow update: if isVerifiedUser() &&
+        isValidId(interestId) &&
+        isValidDemandInterest(request.resource.data) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.stallId == resource.data.stallId &&
+        request.resource.data.offerId == resource.data.offerId &&
+        request.resource.data.slotId == resource.data.slotId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time &&
+        isOwner(resource.data.userId) &&
+        request.resource.data.status in ['active', 'withdrawn', 'converted'] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // Legacy Collection Rules (Preserved)
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isTokenAdmin();
+
+      allow create: if isOwner(userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.balance >= 0 &&
+        request.resource.data.balance <= 5000 &&
+        request.resource.data.points >= 0 &&
+        request.resource.data.points <= 500 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isValidUser(request.resource.data) &&
+        request.resource.data.uid == resource.data.uid &&
+        request.resource.data.email == resource.data.email &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            isVerifiedUser() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'name', 'role', 'studentId', 'balance', 'points', 'avatar',
+              'coupons', 'claimedPromoIds', 'dailyPointsClaimedDate', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) || isTokenAdmin();
+      allow list: if isTokenAdmin();
+      allow create, update, delete: if isTokenAdmin() && isValidId(adminUid);
+    }
+
+    match /menuItems/{menuItemId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+        isValidId(menuItemId) &&
+        isValidMenuItem(request.resource.data) &&
+        request.resource.data.id == menuItemId;
+
+      allow update: if isValidId(menuItemId) &&
+        isValidMenuItem(request.resource.data) &&
+        request.resource.data.id == resource.data.id && (
+          isAdmin() || (
+            isVerifiedUser() &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock', 'available', 'updatedAt']) &&
+            request.resource.data.stock >= 0 &&
+            request.resource.data.stock <= resource.data.stock &&
+            request.resource.data.available == (request.resource.data.stock > 0) &&
+            request.resource.data.updatedAt == request.time
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /orders/{orderId} {
+      allow get: if isAdmin() || isOwner(resource.data.userId);
+      allow list: if isTokenAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrder(request.resource.data) &&
+        request.resource.data.id == orderId &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.paymentStatus in ['pending_payment', 'paid'] &&
+        request.resource.data.updatedAt == request.time;
+
+      allow update: if isValidId(orderId) &&
+        isValidOrder(request.resource.data) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(resource.data.userId) &&
+            isVerifiedUser() && (
+              (
+                resource.data.paymentStatus == 'pending_payment' &&
+                request.resource.data.paymentStatus == 'paid' &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentStatus', 'paymentTime', 'status', 'updatedAt'])
+              ) || (
+                resource.data.status == 'pending' &&
+                request.resource.data.status == 'cancelled' &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) || (
+                resource.data.status == 'ready' &&
+                request.resource.data.status == 'completed' &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+              ) || (
+                resource.data.get('isSimulated', false) == true &&
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'items', 'updatedAt'])
+              ) || (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['items', 'updatedAt'])
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /votingOptions/{optionId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+        isValidId(optionId) &&
+        isValidVoteOption(request.resource.data) &&
+        request.resource.data.id == optionId;
+
+      allow update: if isValidId(optionId) &&
+        isValidVoteOption(request.resource.data) &&
+        request.resource.data.id == resource.data.id && (
+          isAdmin() || (
+            isVerifiedUser() &&
+            request.resource.data.updatedAt == request.time && (
+              (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
+                request.resource.data.votes == resource.data.votes + 1 &&
+                !exists(/databases/$(database)/documents/votingOptions/$(optionId)/votes/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/votingOptions/$(optionId)/votes/$(request.auth.uid))
+              ) || (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes', 'updatedAt']) &&
+                request.resource.data.votes == resource.data.votes - 1 &&
+                request.resource.data.votes >= 0 &&
+                exists(/databases/$(database)/documents/votingOptions/$(optionId)/votes/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/votingOptions/$(optionId)/votes/$(request.auth.uid))
+              ) || (
+                request.resource.data.diff(resource.data).affectedKeys().hasOnly(['preOrdersCount', 'updatedAt']) &&
+                request.resource.data.preOrdersCount == resource.data.preOrdersCount + 1
+              )
+            )
+          )
+        );
+
+      allow delete: if isAdmin();
+
+      match /votes/{voteUid} {
+        allow get: if isOwner(voteUid) || isAdmin();
+        allow list: if isTokenAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+
+        allow create: if isOwner(voteUid) &&
+          isVerifiedUser() &&
+          isValidId(voteUid) &&
+          request.resource.data.keys().hasAll(['userId', 'createdAt']) &&
+          request.resource.data.keys().hasOnly(['userId', 'createdAt']) &&
+          request.resource.data.userId == request.auth.uid &&
+          request.resource.data.createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if (isOwner(voteUid) && isVerifiedUser()) || isAdmin();
+      }
+    }
+
+    match /promotions/{promoId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+        isValidId(promoId) &&
+        isValidPromotion(request.resource.data) &&
+        request.resource.data.id == promoId;
+
+      allow update: if isAdmin() &&
+        isValidId(promoId) &&
+        isValidPromotion(request.resource.data) &&
+        request.resource.data.id == resource.data.id;
+
+      allow delete: if isAdmin();
+    }
+
+    match /test/{docId} {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
